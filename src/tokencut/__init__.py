@@ -7,7 +7,7 @@ from .pricing import MODEL_PRICING, ModelCost, estimate_costs
 from .scanner import FileStat, ScanResult, scan_paths, scan_text
 from .suggest import IgnoreSuggestion, suggest_ignores
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",

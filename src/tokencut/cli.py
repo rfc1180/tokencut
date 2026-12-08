@@ -10,6 +10,7 @@ import sys
 from typing import Sequence
 
 from . import __version__
+from .mcp_server import serve_stdio
 from .render import render_json, render_report
 from .scanner import scan_paths, scan_text
 
@@ -93,6 +94,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disable ANSI color output.",
     )
     parser.add_argument(
+        "--mcp",
+        action="store_true",
+        help="Run tokencut as a zero-dependency MCP stdio server (exposes tokencut_scan and tokencut_text).",
+    )
+    parser.add_argument(
         "--version",
         action="version",
         version=f"%(prog)s {__version__}",
@@ -121,6 +127,9 @@ def _should_read_stdin(paths: list[str]) -> bool:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.mcp:
+        return serve_stdio()
 
     if args.top < 1:
         parser.error("--top must be at least 1.")

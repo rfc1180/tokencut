@@ -86,7 +86,23 @@ tokencut . --json --budget 200k
 | `--suggest-ignore` | Suggest `.llmignore` patterns for the heaviest non-code bloat |
 | `--json` | Output structured JSON instead of a terminal report |
 | `--no-color` | Disable ANSI colors (also honors `NO_COLOR`) |
+| `--mcp` | Run as a zero-dependency MCP stdio server (`tokencut_scan`, `tokencut_text`) |
 | `--version` | Show version and exit |
+
+## Use as an MCP Server (Cursor / Claude / Codex)
+
+`tokencut` ships with a built-in zero-dependency MCP stdio server so AI coding agents can profile codebase token budgets directly:
+
+```json
+{
+  "mcpServers": {
+    "tokencut": {
+      "command": "tokencut",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
 
 ## Exit Codes
 
