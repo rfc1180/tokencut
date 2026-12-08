@@ -233,6 +233,15 @@ def _build_dir_tree_rows(
     return rows
 
 
+def _use_color(no_color: bool) -> bool:
+    """Honor --no-color, the NO_COLOR spec (non-empty disables color), and TTY detection."""
+    if no_color:
+        return False
+    if os.environ.get("NO_COLOR", "") != "":
+        return False
+    return sys.stdout.isatty()
+
+
 def render_report(
     result: ScanResult,
     *,
@@ -242,7 +251,7 @@ def render_report(
     no_color: bool = False,
 ) -> str:
     """Render a human-readable terminal report."""
-    color_on = not no_color and os.environ.get("NO_COLOR") is None and sys.stdout.isatty()
+    color_on = _use_color(no_color)
     c = _style(color_on)
     lines = [
         f"{c('bold', 'tokencut')}  {c('cyan', result.root)}",

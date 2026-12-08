@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
@@ -448,6 +449,126 @@ def scan_text(text: str, label: str = "<stdin>") -> ScanResult:
     """Analyze raw text (e.g. from stdin)."""
     result = ScanResult(root=label)
     _record_file(result, label, text, len(text.encode("utf-8", errors="replace")))
+    return result
+
+
+class GitDiffError(RuntimeError):
+    """Raised when resolving changed files via git diff fails."""
+
+
+def _is_path_ignored(matcher: IgnoreMatcher, rel_posix: str) -> bool:
+    parts = rel_posix.split("/")
+    for depth in range(1, len(parts)):
+        if matcher.is_ignored("/".join(parts[:depth]), is_dir=True):
+            return True
+    return matcher.is_ignored(rel_posix, is_dir=False)
+
+
+def _git_toplevel(repo_dir: Path) -> Path:
+    """Resolve the git repository root containing `repo_dir`."""
+    try:
+        top_proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise GitDiffError("git executable not found in PATH.") from exc
+
+    if top_proc.returncode != 0:
+        msg = top_proc.stderr.strip() or f"Not a git repository: {repo_dir}"
+        raise GitDiffError(msg)
+
+    return Path(top_proc.stdout.strip()).resolve()
+
+
+def _git_changed_files(toplevel: Path, git_ref: str, pathspecs: list[str] | None = None) -> list[str]:
+    """Return changed relative POSIX paths for files added/modified vs `git_ref`."""
+    cmd = [
+        "git",
+        "-C",
+        str(toplevel),
+        "diff",
+        "--name-only",
+        "--diff-filter=ACMR",
+        "-z",
+        git_ref,
+        "--",
+    ]
+    if pathspecs:
+        cmd.extend(pathspecs)
+
+    diff_proc = subprocess.run(cmd, capture_output=True, check=False)
+    if diff_proc.returncode != 0:
+        err = diff_proc.stderr.decode("utf-8", errors="replace").strip()
+        raise GitDiffError(err or f"git diff failed for ref '{git_ref}'.")
+
+    raw_entries = diff_proc.stdout.decode("utf-8", errors="replace").split("\0")
+    return [entry for entry in raw_entries if entry]
+
+
+def scan_git_diff(
+    git_ref: str,
+    paths: Iterable[str | Path] = (".",),
+    *,
+    extensions: Iterable[str] | None = None,
+    ignore_patterns: Iterable[str] = (),
+    use_gitignore: bool = True,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
+) -> ScanResult:
+    """Scan only files added or modified compared to `git_ref`."""
+    path_list = [Path(p) for p in paths] or [Path(".")]
+    for target in path_list:
+        if not target.exists():
+            raise FileNotFoundError(f"Path not found: {target}")
+
+    first = path_list[0].resolve()
+    repo_probe = first if first.is_dir() else first.parent
+    toplevel = _git_toplevel(repo_probe)
+
+    pathspecs: list[str] = []
+    for target in path_list:
+        resolved = target.resolve()
+        try:
+            rel = resolved.relative_to(toplevel).as_posix()
+        except ValueError as exc:
+            raise GitDiffError(f"Path '{target}' is outside git repository '{toplevel}'.") from exc
+        if rel != ".":
+            pathspecs.append(rel)
+
+    changed_files = _git_changed_files(toplevel, git_ref, pathspecs=pathspecs or None)
+
+    root_label = str(path_list[0]) if len(path_list) == 1 else ", ".join(str(p) for p in path_list)
+    result = ScanResult(root=f"{root_label} (diff {git_ref})")
+    allowed_exts = _normalize_exts(extensions)
+
+    matcher = IgnoreMatcher(extra_patterns=ignore_patterns, use_defaults=True)
+    if use_gitignore and (gi := toplevel / ".gitignore").is_file():
+        matcher.load_gitignore(gi, base_rel="")
+
+    loaded_nested_gi: set[str] = set()
+    for rel_posix in sorted(dict.fromkeys(changed_files)):
+        fpath = toplevel / rel_posix
+        if use_gitignore:
+            parts = rel_posix.split("/")[:-1]
+            for depth in range(1, len(parts) + 1):
+                sub_rel = "/".join(parts[:depth])
+                if sub_rel not in loaded_nested_gi:
+                    loaded_nested_gi.add(sub_rel)
+                    nested_gi = toplevel / sub_rel / ".gitignore"
+                    if nested_gi.is_file():
+                        matcher.load_gitignore(nested_gi, base_rel=sub_rel)
+
+        if _is_path_ignored(matcher, rel_posix) or fpath.is_symlink():
+            result.skipped_ignored += 1
+            continue
+        if not fpath.is_file():
+            continue
+        if allowed_exts is not None and fpath.suffix.lower() not in allowed_exts:
+            continue
+        _try_record_file(result, fpath, rel_posix, max_file_bytes)
+
     return result
 
 

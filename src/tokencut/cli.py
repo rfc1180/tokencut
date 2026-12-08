@@ -10,7 +10,7 @@ import sys
 from typing import Sequence
 
 from . import __version__
-from .core import scan_paths, scan_text
+from .core import GitDiffError, scan_git_diff, scan_paths, scan_text
 from .mcp import serve_stdio
 from .report import render_json, render_report
 
@@ -37,6 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Profile codebase token weight, LLM context budgets, and input costs.",
     )
     parser.add_argument("paths", nargs="*", default=[], help="Directories/files to scan (default: '.', '-' for stdin).")
+    parser.add_argument("--diff", dest="diff_ref", metavar="REF", help="Profile only files added or modified compared to git REF (e.g. main, HEAD~1).")
     parser.add_argument("--budget", type=parse_budget, metavar="N", help="Token cap (supports k/m, e.g. 128k); exits 1 if exceeded.")
     parser.add_argument("--top", type=int, default=15, metavar="N", help="Heaviest files to show (default: 15).")
     parser.add_argument("--ext", action="append", default=[], metavar="EXT", help="Filter extensions, comma-separated or repeatable (e.g. .py,.ts).")
@@ -75,7 +76,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     paths = list(args.paths)
     try:
-        if _should_read_stdin(paths):
+        if args.diff_ref:
+            if paths == ["-"]:
+                parser.error("--diff cannot be combined with stdin ('-').")
+            result = scan_git_diff(
+                args.diff_ref,
+                paths=paths or ["."],
+                extensions=args.ext or None,
+                ignore_patterns=args.ignore,
+                use_gitignore=not args.no_gitignore,
+            )
+        elif _should_read_stdin(paths):
             result = scan_text(sys.stdin.read(), label="<stdin>")
         else:
             result = scan_paths(
@@ -84,7 +95,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ignore_patterns=args.ignore,
                 use_gitignore=not args.no_gitignore,
             )
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, GitDiffError) as exc:
         print(f"tokencut: {exc}", file=sys.stderr)
         return 2
 
