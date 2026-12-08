@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,12 +8,14 @@ from pathlib import Path
 from tokencut import (
     MODEL_PRICING,
     FileStat,
+    GitDiffError,
     IgnoreMatcher,
     estimate_bytes,
     estimate_costs,
     estimate_tokens,
     is_binary_bytes,
     is_binary_path,
+    scan_git_diff,
     scan_paths,
     scan_text,
     suggest_ignores,
@@ -204,6 +207,76 @@ class TestPricingAndSuggest(unittest.TestCase):
             FileStat("README.md", 800, 25, 200, ".md"),
         ]
         self.assertEqual(suggest_ignores(files, 500), [])
+
+
+class TestGitDiff(unittest.TestCase):
+    def _git(self, root: Path, *args: str) -> None:
+        proc = subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            self.fail(f"git {' '.join(args)} failed: {proc.stderr}")
+
+    def _init_repo(self, root: Path) -> None:
+        self._git(root, "init")
+        self._git(root, "config", "user.name", "Test User")
+        self._git(root, "config", "user.email", "test@example.com")
+        (root / "src").mkdir()
+        (root / "base.py").write_text("VALUE = 1\n", encoding="utf-8")
+        (root / "src" / "app.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+        (root / "obsolete.py").write_text("OLD = True\n", encoding="utf-8")
+        self._git(root, "add", ".")
+        self._git(root, "commit", "-m", "initial")
+
+    def test_scan_git_diff_only_changed_and_added_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_repo(root)
+
+            (root / "src" / "app.py").write_text("def run():\n    return 42\n", encoding="utf-8")
+            (root / "src" / "feature.py").write_text("def feature(x):\n    return x * 2\n", encoding="utf-8")
+            (root / "notes.md").write_text("# Release Notes\n\nAdded feature.\n", encoding="utf-8")
+            (root / "obsolete.py").unlink()
+            self._git(root, "add", "-A")
+            self._git(root, "commit", "-m", "feature changes")
+
+            res = scan_git_diff("HEAD~1", [root])
+            self.assertEqual({f.path for f in res.files}, {"src/app.py", "src/feature.py", "notes.md"})
+            self.assertIn("(diff HEAD~1)", res.root)
+            self.assertGreater(res.total_tokens, 0)
+
+    def test_scan_git_diff_respects_ext_ignore_and_subdir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_repo(root)
+
+            (root / "src" / "app.py").write_text("def run():\n    return 99\n", encoding="utf-8")
+            (root / "src" / "helper.py").write_text("def helper():\n    return 'ok'\n", encoding="utf-8")
+            (root / "notes.md").write_text("docs update\n", encoding="utf-8")
+            self._git(root, "add", "-A")
+            self._git(root, "commit", "-m", "update")
+
+            py_only = scan_git_diff("HEAD~1", [root], extensions=[".py"])
+            self.assertEqual({f.path for f in py_only.files}, {"src/app.py", "src/helper.py"})
+
+            ignored = scan_git_diff("HEAD~1", [root], ignore_patterns=["*helper*"])
+            self.assertEqual({f.path for f in ignored.files}, {"src/app.py", "notes.md"})
+
+            sub_only = scan_git_diff("HEAD~1", [root / "src"])
+            self.assertEqual({f.path for f in sub_only.files}, {"src/app.py", "src/helper.py"})
+
+    def test_scan_git_diff_errors_on_invalid_ref_or_non_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(GitDiffError):
+                scan_git_diff("HEAD", [root])
+
+            self._init_repo(root)
+            with self.assertRaises(GitDiffError):
+                scan_git_diff("nonexistent-ref-12345", [root])
 
 
 if __name__ == "__main__":

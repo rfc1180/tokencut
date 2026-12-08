@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -10,7 +12,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tokencut.cli import main, parse_budget
+from tokencut.core import scan_text
 from tokencut.mcp import handle_request, serve_stdio
+from tokencut.report import render_report
 
 
 class TestCLI(unittest.TestCase):
@@ -74,6 +78,61 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(data["root"], "<stdin>")
         self.assertEqual(data["summary"]["lines"], 3)
         self.assertGreater(data["summary"]["tokens"], 0)
+
+    def test_diff_mode_cli_and_error_handling(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for args in (
+                ["init"],
+                ["config", "user.name", "Test User"],
+                ["config", "user.email", "test@example.com"],
+            ):
+                subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+            (root / "unchanged.py").write_text("A = 1\n", encoding="utf-8")
+            (root / "changed.py").write_text("B = 1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-m", "base"], check=True, capture_output=True)
+
+            (root / "changed.py").write_text("B = 2\n" * 20, encoding="utf-8")
+            (root / "added.py").write_text("def greet():\n    return 'hi'\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-m", "pr"], check=True, capture_output=True)
+
+            out = io.StringIO()
+            with redirect_stdout(out):
+                rc = main([str(root), "--diff", "HEAD~1", "--json", "--budget", "50k"])
+            self.assertEqual(rc, 0)
+            data = json.loads(out.getvalue())
+            self.assertIn("(diff HEAD~1)", data["root"])
+            self.assertEqual({f["path"] for f in data["top_files"]}, {"changed.py", "added.py"})
+            self.assertFalse(data["budget"]["exceeded"])
+
+            out_fail = io.StringIO()
+            with redirect_stdout(out_fail):
+                rc_fail = main([str(root), "--diff", "HEAD~1", "--budget", "1", "--no-color"])
+            self.assertEqual(rc_fail, 1)
+            self.assertIn("FAIL", out_fail.getvalue())
+
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc_bad = main([str(root), "--diff", "no-such-ref-xyz"])
+            self.assertEqual(rc_bad, 2)
+            self.assertIn("tokencut:", err.getvalue())
+
+    def test_no_color_env_spec_compliance(self) -> None:
+        res = scan_text("def demo():\n    return 1\n", label="demo.py")
+        with patch("sys.stdout.isatty", return_value=True):
+            with patch.dict(os.environ, {"NO_COLOR": "1"}, clear=False):
+                self.assertNotIn("\033[", render_report(res, no_color=False))
+
+            with patch.dict(os.environ, {"NO_COLOR": ""}, clear=False):
+                self.assertIn("\033[", render_report(res, no_color=False))
+
+            env_without = {k: v for k, v in os.environ.items() if k != "NO_COLOR"}
+            with patch.dict(os.environ, env_without, clear=True):
+                self.assertIn("\033[", render_report(res, no_color=False))
+                self.assertNotIn("\033[", render_report(res, no_color=True))
 
 
 class TestMCP(unittest.TestCase):
