@@ -2,16 +2,33 @@
 
 from __future__ import annotations
 
-from .estimator import estimate_bytes, estimate_tokens
-from .pricing import MODEL_PRICING, ModelCost, estimate_costs
-from .scanner import FileStat, ScanResult, scan_paths, scan_text
-from .suggest import IgnoreSuggestion, suggest_ignores
-
 __version__ = "0.2.0"
+
+from .core import (
+    FileStat,
+    IgnoreMatcher,
+    ScanResult,
+    estimate_bytes,
+    estimate_tokens,
+    is_binary_bytes,
+    is_binary_path,
+    scan_paths,
+    scan_text,
+)
+from .report import (
+    MODEL_PRICING,
+    IgnoreSuggestion,
+    ModelCost,
+    estimate_costs,
+    render_json,
+    render_report,
+    suggest_ignores,
+)
 
 __all__ = [
     "__version__",
     "FileStat",
+    "IgnoreMatcher",
     "IgnoreSuggestion",
     "MODEL_PRICING",
     "ModelCost",
@@ -19,6 +36,10 @@ __all__ = [
     "estimate_bytes",
     "estimate_costs",
     "estimate_tokens",
+    "is_binary_bytes",
+    "is_binary_path",
+    "render_json",
+    "render_report",
     "scan_paths",
     "scan_text",
     "suggest_ignores",
