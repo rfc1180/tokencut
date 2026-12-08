@@ -67,6 +67,9 @@ tokencut
 # Enforce a context budget in CI (exits 1 if over 128,000 tokens)
 tokencut . --budget 128k
 
+# Profile only files added or modified in a branch / PR
+tokencut --diff main --budget 50k
+
 # Focus on specific languages and ignore generated/test files
 tokencut src --ext .py,.ts --ignore "*.test.ts" --top 20
 
@@ -85,6 +88,7 @@ tokencut . --json --budget 200k
 | Flag | Description |
 | --- | --- |
 | `paths` | Directories or files to scan (default: `.`, or `-` for stdin) |
+| `--diff REF` | Profile only files added or modified compared to git `REF` (e.g. `main`, `HEAD~1`) |
 | `--budget N` | Fail with exit code `1` if total tokens exceed `N` (supports `k`/`m` suffixes like `128k`, `1m`) |
 | `--top N` | Number of heaviest files to display (default: `15`) |
 | `--ext EXT` | Filter by file extensions, comma-separated or repeatable (e.g. `--ext .py,.ts`) |
@@ -110,6 +114,10 @@ tokencut . --json --budget 200k
   }
 }
 ```
+
+## CI Integration
+
+See [examples/github-action.yml](examples/github-action.yml) for a ready-to-use GitHub Actions workflow that enforces token budgets on pull requests (`--diff origin/${{ github.base_ref }}`) and pushes to `main`.
 
 ## Exit Codes
 
