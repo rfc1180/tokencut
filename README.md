@@ -1,5 +1,8 @@
 # tokencut
 
+[![CI](https://github.com/rfc1180/tokencut/actions/workflows/ci.yml/badge.svg)](https://github.com/rfc1180/tokencut/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Zero-dependency CLI to profile codebase token weight, LLM context budgets, and input costs.
 
 Python 3.10+ standard library only — no `tiktoken`, no Rust toolchain, no network calls.
@@ -42,6 +45,10 @@ Suggested .llmignore rules
 ## Install
 
 ```bash
+# Try instantly without installing (requires uv)
+uvx --from git+https://github.com/rfc1180/tokencut.git tokencut --help
+
+# Or install permanently
 pip install git+https://github.com/rfc1180/tokencut.git
 ```
 
@@ -115,6 +122,11 @@ tokencut . --json --budget 200k
 ## How Token Estimation Works
 
 `tokencut` uses a calibrated regex/subword estimator that mirrors BPE pre-tokenization (contractions, 1–3 digit chunks, camelCase/snake_case subword splits, merged code operators, indentation runs, and script-weighted CJK/Cyrillic/emoji counts) to stay close to `cl100k_base` / `o200k_base` with zero external dependencies.
+
+## Related
+
+- [mcplint](https://github.com/rfc1180/mcplint) — MCP config linter & tool token-budget auditor
+- [promptbench](https://github.com/rfc1180/promptbench) — repeatable LLM prompt eval & latency benchmark runner
 
 ## License
 
