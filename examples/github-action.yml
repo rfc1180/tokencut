@@ -1,0 +1,35 @@
+name: LLM Context Budget
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  token-budget:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # Full history is required so git diff can compare against the PR base branch
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install tokencut
+        run: pip install --no-cache-dir git+https://github.com/rfc1180/tokencut.git
+
+      - name: Check PR diff token budget
+        if: github.event_name == 'pull_request'
+        run: |
+          tokencut --diff "origin/${{ github.base_ref }}" --budget 50k --suggest-ignore
+
+      - name: Check full repository token budget
+        if: github.event_name == 'push'
+        run: |
+          tokencut . --budget 200k --suggest-ignore
